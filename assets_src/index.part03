@@ -76,18 +76,20 @@ function studyAdd(){var inp=$('#st-in'),v=inp?(inp.value||'').trim():'';if(!v)re
     try{fetch('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(j){var t=String(j.title||'');if(!t)throw 0;studyDone(t,v,[t.slice(0,30).toLowerCase()])}).catch(function(){toast('Could not read that link. Type the video or channel name instead.')})}
     catch(e){toast('Could not read that link. Type the video or channel name instead.')}
   }else studyDone(v,'',[v.toLowerCase()])}
+var scS='20:00',scE='22:00',scDays=[0,1,2,3,4,5,6],scX=false;
 function renderBlocks(){
   var el=$('#blocksbody');
   if(!NATIVE){el.innerHTML='<div class="panel"><h3>Android app only</h3><p class="lead">Blocking other apps, Shorts and Reels, websites and notifications needs the Zenith Android app. In a browser, Zenith can only lock its own tab.</p></div>';return}
   NST=nj('getState',{perms:{},cfg:{}});
-  NCFG=Object.assign({apps:{},yt:false,ytEdu:false,eduWords:[],badWords:[],study:[],studyWords:[],ig:false,notif:false,sites:[],adult:false,uninstall:false,split:false,floating:false},NST.cfg||{});
+  NCFG=Object.assign({apps:{},yt:false,ytEdu:false,eduWords:[],badWords:[],study:[],studyWords:[],schedules:[],ig:false,notif:false,sites:[],adult:false,uninstall:false,split:false,floating:false},NST.cfg||{});
   if(!NAPPS)NAPPS=nj('getApps',[]);
   var usage=nj('getUsage',{}),p=NST.perms||{};
   function sw(k,l,d){return '<label class="switch item" for="nb-'+k+'"><input type="checkbox" id="nb-'+k+'" data-nb="'+k+'"'+(NCFG[k]?' checked':'')+'><span class="t"><b>'+l+'</b><div class="sub">'+d+'</div></span></label>'}
   var h='<div class="panel"><h3>Permissions</h3>'+PERMS.map(function(x){return '<div class="item perm"><div class="t"><b>'+x[1]+'</b><div class="sub">'+x[2]+'</div></div>'+(p[x[0]]?'<span class="pill ok">On</span>':'<button class="btn sm primary" data-perm="'+x[0]+'">Enable</button>')+'</div>'}).join('')+'</div>';
+  h+='<div class="panel"><h3>Study schedule</h3><p class="note">Pick a time window, for example 8 pm to 10 pm. Inside it Zenith turns on every block on this page by itself, with no timer to start. Strict stops you changing or removing blocks until the window ends.</p><div class="row"><label class="f" for="sc-s">Starts<input type="time" id="sc-s" value="'+scS+'"></label><label class="f" for="sc-e">Ends<input type="time" id="sc-e" value="'+scE+'"></label></div><div class="rep">'+DAYS.map(function(n,i){return '<button type="button" data-scd="'+i+'" aria-pressed="'+(scDays.indexOf(i)>=0)+'" aria-label="'+n+'">'+DL[i]+'</button>'}).join('')+'</div><label class="switch" for="sc-x"><input type="checkbox" id="sc-x"'+(scX?' checked':'')+'> Strict: cannot be turned off during the window</label><div><button class="btn primary sm" id="sc-add">Add schedule</button></div><div class="list">'+((NCFG.schedules||[]).length?(NCFG.schedules||[]).map(function(s,i){return '<div class="item"><div class="t"><b class="mono">'+esc(s.s)+' – '+esc(s.e)+'</b><div class="sub">'+(s.d||[]).map(function(d){return DAYS[d]}).join(' ')+(s.x?' · Strict':'')+'</div></div><button class="btn sm ghost" data-sc-del="'+i+'">Remove</button></div>'}).join(''):'<p class="empty">No schedules yet.</p>')+'</div></div>';
   var inst={};(NAPPS||[]).forEach(function(a){inst[a.pkg]=1});
   var chips=QUICK.filter(function(q){return inst[q[1]]}).map(function(q){var on=!!((NCFG.apps[q[1]]||{}).block);return '<button class="chip" data-quick="'+q[1]+'" aria-pressed="'+on+'">'+q[0]+'</button>'}).join('');
-  h+='<div class="panel"><h3>Block a whole app</h3><p class="note">Turn an app on and it cannot be opened at all while a focus round is running. Any other app can be picked in the list at the bottom.</p><div class="chips">'+(chips||'<span class="note">None of the common social apps found.</span>')+'</div></div>';
+  h+='<div class="panel"><h3>Block a whole app</h3><p class="note">Turn an app on and it cannot be opened at all while a focus round or study window is running. Any other app can be picked in the list at the bottom.</p><div class="chips">'+(chips||'<span class="note">None of the common social apps found.</span>')+'</div></div>';
   h+='<div class="panel"><h3>YouTube and Reels</h3>'+sw('ytEdu','YouTube: study videos only','Shorts are always closed. With a study list below, only videos that match it open. With no list, a video opens only if its title looks educational.')+'<label class="f" for="nb-bad">Words that are always blocked when there is no study list (comma separated)<textarea id="nb-bad" rows="2" placeholder="stream, highlights">'+esc((NCFG.badWords||[]).join(', '))+'</textarea></label><label class="f" for="nb-edu">Extra words that count as educational when there is no study list<textarea id="nb-edu" rows="2" placeholder="organic chemistry, pharmacology">'+esc((NCFG.eduWords||[]).join(', '))+'</textarea></label>'+sw('yt','Block YouTube Shorts only','Closes only the Shorts feed and leaves normal videos alone.')+sw('ig','Block Instagram Reels only','Sends you back out of Reels but lets the rest of Instagram open.')+'</div>';
   h+='<div class="panel"><h3>My study videos</h3><p class="note">Paste a YouTube link, or type a video or channel name. With "study videos only" on, only videos matching this list can open during focus. Tap Watch to open one in YouTube.</p><div class="row"><input type="text" id="st-in" class="grow" placeholder="YouTube link, channel or video name"><button class="btn primary sm" id="st-add">Add</button></div><div class="list">'+((NCFG.study||[]).length?(NCFG.study||[]).map(function(s,i){return '<div class="item"><div class="t"><b>'+esc(s.t)+'</b><div class="sub">'+(s.u?'Video link':'Name')+'</div></div>'+(s.u?'<a class="btn sm primary" href="'+esc(s.u)+'">Watch</a>':'')+'<button class="btn sm ghost" data-st-del="'+i+'">Remove</button></div>'}).join(''):'<p class="empty">Nothing added yet.</p>')+'</div></div>';
   h+='<div class="panel"><h3>During focus</h3>'+sw('notif','Block notifications','Silences other apps while you focus.')+sw('adult','Block adult sites','Closes known adult sites in common browsers.')+'<label class="f" for="nb-sites">Block these websites (one per line)<textarea id="nb-sites" rows="3" placeholder="reddit.com">'+esc((NCFG.sites||[]).join('\n'))+'</textarea></label></div>';
@@ -104,9 +106,16 @@ $('#v-blocks').addEventListener('click',function(e){var b=e.target.closest('butt
   if(b.dataset.perm){try{NATIVE.openSettings(b.dataset.perm)}catch(x){}}
   else if(b.id==='st-add'&&NCFG){studyAdd()}
   else if(b.dataset.stDel!==undefined&&NCFG){NCFG.study.splice(+b.dataset.stDel,1);NCFG.studyWords=studyFlat();ncfgSave();renderBlocks()}
+  else if(b.dataset.scd!==undefined){var di=+b.dataset.scd,xi=scDays.indexOf(di);if(xi<0)scDays.push(di);else scDays.splice(xi,1);renderBlocks()}
+  else if(b.id==='sc-add'&&NCFG){if(!scS||!scE||scS===scE){toast('Pick a start and end time that are different.');return}if(!scDays.length){toast('Pick at least one day.');return}
+    NCFG.schedules=NCFG.schedules||[];NCFG.schedules.push({d:scDays.slice().sort(),s:scS,e:scE,x:scX});ncfgSave();renderBlocks();toast('Schedule added.')}
+  else if(b.dataset.scDel!==undefined&&NCFG){NCFG.schedules.splice(+b.dataset.scDel,1);ncfgSave();renderBlocks()}
   else if(b.dataset.quick&&NCFG){var k=b.dataset.quick,c=NCFG.apps[k]||(NCFG.apps[k]={});c.block=!c.block;if(!c.block&&!c.limit)delete NCFG.apps[k];ncfgSave();renderBlocks()}});
 $('#v-blocks').addEventListener('change',function(e){var t=e.target;if(!NCFG)return;
-  if(t.dataset.nb){NCFG[t.dataset.nb]=t.checked;ncfgSave()}
+  if(t.id==='sc-s'){scS=t.value}
+  else if(t.id==='sc-e'){scE=t.value}
+  else if(t.id==='sc-x'){scX=t.checked}
+  else if(t.dataset.nb){NCFG[t.dataset.nb]=t.checked;ncfgSave()}
   else if(t.id==='nb-sites'){NCFG.sites=t.value.split('\n').map(function(x){return x.trim().toLowerCase()}).filter(Boolean);ncfgSave()}
   else if(t.id==='nb-edu'){NCFG.eduWords=wl(t.value);ncfgSave()}
   else if(t.id==='nb-bad'){NCFG.badWords=wl(t.value);ncfgSave()}

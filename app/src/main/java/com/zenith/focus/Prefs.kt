@@ -2,6 +2,7 @@ package com.zenith.focus
 
 import android.content.Context
 import org.json.JSONObject
+import java.util.Calendar
 
 /** Parsed copy of the settings the web UI saves from the Blocks tab. */
 data class Cfg(
@@ -49,6 +50,9 @@ data class Cfg(
     }
 }
 
+/** One study window. days: 0 = Monday ... 6 = Sunday. Times are minutes since midnight. */
+data class Sched(val days: Set<Int>, val start: Int, val end: Int, val strict: Boolean)
+
 /** Focus-session state and saved config, shared by the activity and the services. */
 object Prefs {
     private fun sp(c: Context) = c.getSharedPreferences("zenith", Context.MODE_PRIVATE)
@@ -57,32 +61,96 @@ object Prefs {
         sp(c).edit().putBoolean("blocking", true).putLong("until", untilMs).putBoolean("strict", strict).apply()
     }
 
-    /** Returns false when strict mode refuses to stop early. */
+    /** Returns false when a strict focus round refuses to stop early. */
     fun stopBlocking(c: Context, force: Boolean): Boolean {
-        if (!force && isStrictActive(c)) return false
+        if (!force && sessionStrict(c)) return false
         sp(c).edit().putBoolean("blocking", false).putLong("until", 0L).putBoolean("strict", false).apply()
         return true
     }
 
     /** until == 0 means open-ended (stopwatch). */
-    fun isActive(c: Context): Boolean {
+    private fun sessionActive(c: Context): Boolean {
         val s = sp(c)
         if (!s.getBoolean("blocking", false)) return false
         val until = s.getLong("until", 0L)
         return until == 0L || System.currentTimeMillis() < until
     }
 
-    fun isStrictActive(c: Context): Boolean {
-        if (!isActive(c)) return false
+    private fun sessionStrict(c: Context): Boolean {
+        if (!sessionActive(c)) return false
         val s = sp(c)
         val until = s.getLong("until", 0L)
         if (until != 0L && until - System.currentTimeMillis() < 2000L) return false
         return s.getBoolean("strict", false)
     }
 
+    /** Blocking is on during a focus round or inside a scheduled study window. */
+    fun isActive(c: Context): Boolean = sessionActive(c) || scheduleNow(c) != null
+
+    fun isStrictActive(c: Context): Boolean = sessionStrict(c) || (scheduleNow(c)?.strict == true)
+
     fun untilMs(c: Context): Long = sp(c).getLong("until", 0L)
 
     fun configJson(c: Context): String = sp(c).getString("config", "{}") ?: "{}"
-    fun setConfig(c: Context, json: String) { sp(c).edit().putString("config", json).apply() }
+
+    /** Settings cannot be changed while a strict round or strict study window is running. */
+    fun setConfig(c: Context, json: String) {
+        if (isStrictActive(c)) return
+        sp(c).edit().putString("config", json).apply()
+    }
+
     fun cfg(c: Context): Cfg = Cfg.parse(configJson(c))
+
+    // ---- study schedule ----
+    private var schedJson: String? = null
+    private var schedList: List<Sched> = emptyList()
+
+    private fun mins(t: String): Int {
+        val p = t.split(":")
+        if (p.size != 2) return -1
+        val h = p[0].trim().toIntOrNull() ?: return -1
+        val m = p[1].trim().toIntOrNull() ?: return -1
+        return h * 60 + m
+    }
+
+    private fun schedules(c: Context): List<Sched> {
+        val json = configJson(c)
+        if (json == schedJson) return schedList
+        val out = mutableListOf<Sched>()
+        try {
+            val arr = JSONObject(json).optJSONArray("schedules")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val ds = mutableSetOf<Int>()
+                    val da = o.optJSONArray("d")
+                    if (da != null) for (j in 0 until da.length()) ds.add(da.optInt(j))
+                    val s = mins(o.optString("s"))
+                    val e = mins(o.optString("e"))
+                    if (s >= 0 && e >= 0 && s != e && ds.isNotEmpty()) out.add(Sched(ds, s, e, o.optBoolean("x", false)))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        schedJson = json
+        schedList = out
+        return out
+    }
+
+    /** The study window that is running right now, if any. Windows may cross midnight. */
+    fun scheduleNow(c: Context): Sched? {
+        val list = schedules(c)
+        if (list.isEmpty()) return null
+        val cal = Calendar.getInstance()
+        val dow = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        val m = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        for (s in list) {
+            if (s.start < s.end) {
+                if (dow in s.days && m >= s.start && m < s.end) return s
+            } else {
+                if ((dow in s.days && m >= s.start) || (((dow + 6) % 7) in s.days && m < s.end)) return s
+            }
+        }
+        return null
+    }
 }
