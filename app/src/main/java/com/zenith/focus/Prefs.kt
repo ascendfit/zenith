@@ -16,9 +16,10 @@ data class Cfg(
     val uninstall: Boolean,
     val split: Boolean,
     val floating: Boolean,
+    val pause: Boolean,
 ) {
     companion object {
-        val EMPTY = Cfg(emptySet(), emptyMap(), false, false, false, emptyList(), false, false, false, false)
+        val EMPTY = Cfg(emptySet(), emptyMap(), false, false, false, emptyList(), false, false, false, false, false)
 
         fun parse(json: String?): Cfg {
             return try {
@@ -42,6 +43,7 @@ data class Cfg(
                     o.optBoolean("yt", false), o.optBoolean("ig", false), o.optBoolean("notif", false),
                     sites, o.optBoolean("adult", false), o.optBoolean("uninstall", false),
                     o.optBoolean("split", false), o.optBoolean("floating", false),
+                    o.optBoolean("pause", false),
                 )
             } catch (e: Exception) {
                 EMPTY
@@ -100,6 +102,14 @@ object Prefs {
     }
 
     fun cfg(c: Context): Cfg = Cfg.parse(configJson(c))
+
+    // ---- "open anyway" pass from the pause screen ----
+    fun allowFor(c: Context, pkg: String, ms: Long) {
+        sp(c).edit().putLong("allow_$pkg", System.currentTimeMillis() + ms).apply()
+    }
+
+    fun allowedNow(c: Context, pkg: String): Boolean =
+        System.currentTimeMillis() < sp(c).getLong("allow_$pkg", 0L)
 
     // ---- study schedule ----
     private var schedJson: String? = null

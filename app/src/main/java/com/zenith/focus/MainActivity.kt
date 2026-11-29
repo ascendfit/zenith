@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -51,6 +52,11 @@ class MainActivity : Activity() {
         }
         web.addJavascriptInterface(NativeBridge(this), "ZenithNative")
         web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+
+        // Needed on Android 13+ so the round-complete notification can be shown.
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+        }
     }
 
     override fun onResume() {

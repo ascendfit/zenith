@@ -1,11 +1,17 @@
 package com.zenith.focus
 
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.AppOpsManager
+import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStats
+import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -71,13 +77,49 @@ class NativeBridge(private val act: Activity) {
         Prefs.setConfig(ctx, json)
     }
 
+    private fun alarmPi(): PendingIntent = PendingIntent.getBroadcast(
+        ctx, 7, Intent(ctx, TimerReceiver::class.java),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun alarms() = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
     @JavascriptInterface
     fun startBlocking(untilMs: Long, strict: Boolean) {
         Prefs.startBlocking(ctx, untilMs, strict)
+        try {
+            alarms().cancel(alarmPi())
+            // Round-complete notification, even if Zenith is closed by then.
+            if (untilMs > System.currentTimeMillis()) {
+                alarms().setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, untilMs, alarmPi())
+            }
+        } catch (_: Exception) {
+        }
     }
 
     @JavascriptInterface
-    fun stopBlocking(force: Boolean): Boolean = Prefs.stopBlocking(ctx, force)
+    fun stopBlocking(force: Boolean): Boolean {
+        val ok = Prefs.stopBlocking(ctx, force)
+        if (ok) {
+            try {
+                alarms().cancel(alarmPi())
+            } catch (_: Exception) {
+            }
+        }
+        return ok
+    }
+
+    /** The web UI pushes today's numbers here so the home-screen widget can show them. */
+    @JavascriptInterface
+    fun setStats(today: Int, goal: Int, streak: Int, level: String) {
+        ctx.getSharedPreferences("zenith_stats", Context.MODE_PRIVATE).edit()
+            .putInt("today", today).putInt("goal", goal).putInt("streak", streak).putString("level", level)
+            .apply()
+        try {
+            StatsWidget.refresh(ctx)
+        } catch (_: Exception) {
+        }
+    }
 
     /** Minutes in the foreground today for every app that has a limit. */
     @JavascriptInterface
@@ -88,13 +130,74 @@ class NativeBridge(private val act: Activity) {
             val cal = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
             }
-            val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager
+            val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
             val stats = usm.queryAndAggregateUsageStats(cal.timeInMillis, System.currentTimeMillis())
             for ((pkg, st) in stats) {
                 val min = (st.totalTimeInForeground / 60000L).toInt()
                 if (min > 0) out.put(pkg, min)
             }
         } catch (_: Exception) {
+        }
+        return out.toString()
+    }
+
+    /** Last 7 days of phone time, today's top apps, and today's unlock count. */
+    @JavascriptInterface
+    fun getUsageSummary(): String {
+        val out = JSONObject()
+        if (!usageGranted()) return out.put("ok", false).toString()
+        try {
+            val pm = ctx.packageManager
+            val launchable = HashSet<String>()
+            val li = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (ri in pm.queryIntentActivities(li, 0)) launchable.add(ri.activityInfo.packageName)
+            val home = pm.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY
+            )?.activityInfo?.packageName
+            if (home != null) launchable.remove(home)
+            launchable.remove(ctx.packageName)
+
+            val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            val start0 = cal.timeInMillis
+            val now = System.currentTimeMillis()
+            val dayMs = 86400000L
+            val days = JSONArray()
+            var todayStats: Map<String, UsageStats> = emptyMap()
+            for (i in 6 downTo 0) {
+                val st = start0 - i * dayMs
+                val en = if (i == 0) now else st + dayMs
+                val m = usm.queryAndAggregateUsageStats(st, en)
+                var total = 0L
+                for ((p, s) in m) if (p in launchable) total += s.totalTimeInForeground
+                days.put(JSONObject().put("t", st).put("m", (total / 60000L).toInt()))
+                if (i == 0) todayStats = m
+            }
+            val top = JSONArray()
+            val sorted = todayStats.entries
+                .filter { it.key in launchable && it.value.totalTimeInForeground >= 60000L }
+                .sortedByDescending { it.value.totalTimeInForeground }
+                .take(6)
+            for (en in sorted) {
+                val name = try {
+                    pm.getApplicationLabel(pm.getApplicationInfo(en.key, 0)).toString()
+                } catch (x: Exception) {
+                    en.key
+                }
+                top.put(JSONObject().put("pkg", en.key).put("name", name).put("m", (en.value.totalTimeInForeground / 60000L).toInt()))
+            }
+            var unlocks = 0
+            val events = usm.queryEvents(start0, now)
+            val ev = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(ev)
+                if (ev.eventType == 18) unlocks++ // KEYGUARD_HIDDEN: the phone was unlocked
+            }
+            out.put("ok", true).put("days", days).put("top", top).put("unlocks", unlocks)
+        } catch (x: Exception) {
+            return JSONObject().put("ok", false).toString()
         }
         return out.toString()
     }

@@ -69,8 +69,11 @@ class BlockerService : AccessibilityService() {
         if (!active) return
 
         // 3. Apps blocked during focus (the whole app cannot be opened).
+        //    With the pause option on (and not strict) the user gets a 10 second breathing screen first.
         if (pkg in cfg.block) {
-            goHome(pkg, "Focus mode is on")
+            val soft = cfg.pause && !strict
+            if (soft && Prefs.allowedNow(this, pkg)) return
+            goHome(pkg, if (soft) "Do you really need this right now?" else "Focus mode is on", soft)
             return
         }
 
@@ -92,7 +95,7 @@ class BlockerService : AccessibilityService() {
             return
         }
 
-        // 5b. YouTube educational-only mode: block videos whose title does not look educational.
+        // 5b. YouTube educational-only mode: block videos that are not on the study list or educational.
         if (pkg == Targets.YOUTUBE && edu.enabled && now - lastEdu > 1200L) {
             lastEdu = now
             val root = rootInActiveWindow
@@ -110,7 +113,7 @@ class BlockerService : AccessibilityService() {
         }
     }
 
-    private fun goHome(pkg: String, why: String) {
+    private fun goHome(pkg: String, why: String, pause: Boolean = false) {
         val now = System.currentTimeMillis()
         if (now - lastAction < 1500L) return
         lastAction = now
@@ -126,6 +129,8 @@ class BlockerService : AccessibilityService() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .putExtra("why", why)
                     .putExtra("app", label)
+                    .putExtra("pkg", pkg)
+                    .putExtra("pause", pause)
             )
         } catch (_: Exception) {
             // Some devices refuse background activity launches. Going home still blocks the app.
