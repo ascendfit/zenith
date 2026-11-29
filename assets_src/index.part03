@@ -66,8 +66,11 @@ function syncBlock(){if(!NATIVE)return;try{
   if(T.running&&T.phase==='focus')NATIVE.startBlocking(cfg().mode==='stopwatch'?0:Math.round(Date.now()+(T.total-elapsed())*1000),!!cfg().strict);
   else{NATIVE.stopBlocking(!!T.force);T.force=false}}catch(e){}}
 function ncfgSave(){try{NATIVE.setConfig(JSON.stringify(NCFG))}catch(e){}}
-var PERMS=[['accessibility','Accessibility','Sees which app is on screen so it can be blocked.'],['notif','Notification access','Hides other notifications during focus.'],['usage','Usage access','Reads daily app time for limits.'],['admin','Device admin','Stops Zenith being uninstalled in strict mode.']];
+function pushStats(){if(!NATIVE)return;try{var lv=level();NATIVE.setStats(Math.round(dayMins()[dkey()]||0),Math.max(10,cfg().goal||120),streak(),'Lv '+lv.n)}catch(e){}}
+setInterval(pushStats,30000);
+var PERMS=[['accessibility','Accessibility','Sees which app is on screen so it can be blocked.'],['notif','Notification access','Hides other notifications during focus.'],['usage','Usage access','Reads daily app time for limits and the usage chart.'],['admin','Device admin','Stops Zenith being uninstalled in strict mode.']];
 var QUICK=[['Instagram','com.instagram.android'],['YouTube','com.google.android.youtube'],['Snapchat','com.snapchat.android'],['TikTok','com.zhiliaoapp.musically'],['Facebook','com.facebook.katana'],['X','com.twitter.android']];
+var PROF_KEYS=['apps','yt','ytEdu','ig','notif','sites','adult','pause','study','studyWords','eduWords','badWords','uninstall','split','floating'];
 function wl(s){return String(s||'').split(/[,\n]/).map(function(x){return x.trim().toLowerCase()}).filter(Boolean)}
 function studyFlat(){var out=[];(NCFG.study||[]).forEach(function(s){(s.w||[]).forEach(function(w){if(w&&out.indexOf(w)<0)out.push(w)})});return out}
 function studyDone(t,u,w){NCFG.study=NCFG.study||[];NCFG.study.push({t:t,u:u,w:w});NCFG.studyWords=studyFlat();ncfgSave();renderBlocks()}
@@ -77,23 +80,32 @@ function studyAdd(){var inp=$('#st-in'),v=inp?(inp.value||'').trim():'';if(!v)re
     catch(e){toast('Could not read that link. Type the video or channel name instead.')}
   }else studyDone(v,'',[v.toLowerCase()])}
 var scS='20:00',scE='22:00',scDays=[0,1,2,3,4,5,6],scX=false;
+function usagePanel(U){
+  if(!U||!U.ok)return '<div class="panel"><h3>Phone usage</h3><p class="note">Turn on Usage access below to see your total phone time, your top apps and how often you unlock your phone.</p></div>';
+  var days=U.days||[],mx=Math.max.apply(null,days.map(function(d){return d.m}).concat([30])),today=days.length?days[days.length-1].m:0,sum=days.reduce(function(a,d){return a+d.m},0);
+  var bars=days.map(function(d,i){var h=Math.max(3,Math.round(d.m/mx*80)),lab=DL[(new Date(d.t).getDay()+6)%7];return '<div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px;height:110px"><span class="note mono" style="font-size:10px">'+(d.m?fmtDur(d.m):'')+'</span><div style="width:100%;height:'+h+'px;border-radius:4px;background:'+(i===days.length-1?'var(--sun)':'var(--water)')+'"></div><span class="note" style="font-size:10px">'+lab+'</span></div>'}).join('');
+  var top=(U.top||[]).map(function(a){return '<div class="item"><div class="t"><b>'+esc(a.name)+'</b></div><span class="mono">'+fmtDur(a.m)+'</span></div>'}).join('')||'<p class="empty">No app used for more than a minute yet today.</p>';
+  return '<div class="panel"><h3>Phone usage</h3><div class="cards"><div class="stat"><div class="n mono">'+fmtDur(today)+'</div><div class="k">Today</div></div><div class="stat"><div class="n mono">'+(U.unlocks||0)+'</div><div class="k">Unlocks today</div></div><div class="stat"><div class="n mono">'+fmtDur(sum/Math.max(1,days.length))+'</div><div class="k">Daily average</div></div></div><div style="display:flex;gap:6px;align-items:flex-end">'+bars+'</div><h3>Top apps today</h3><div class="list">'+top+'</div></div>'}
 function renderBlocks(){
   var el=$('#blocksbody');
   if(!NATIVE){el.innerHTML='<div class="panel"><h3>Android app only</h3><p class="lead">Blocking other apps, Shorts and Reels, websites and notifications needs the Zenith Android app. In a browser, Zenith can only lock its own tab.</p></div>';return}
   NST=nj('getState',{perms:{},cfg:{}});
-  NCFG=Object.assign({apps:{},yt:false,ytEdu:false,eduWords:[],badWords:[],study:[],studyWords:[],schedules:[],ig:false,notif:false,sites:[],adult:false,uninstall:false,split:false,floating:false},NST.cfg||{});
+  NCFG=Object.assign({apps:{},yt:false,ytEdu:false,eduWords:[],badWords:[],study:[],studyWords:[],schedules:[],profiles:[],pause:false,ig:false,notif:false,sites:[],adult:false,uninstall:false,split:false,floating:false},NST.cfg||{});
   if(!NAPPS)NAPPS=nj('getApps',[]);
-  var usage=nj('getUsage',{}),p=NST.perms||{};
+  var usage=nj('getUsage',{}),p=NST.perms||{},U=nj('getUsageSummary',{ok:false});
   function sw(k,l,d){return '<label class="switch item" for="nb-'+k+'"><input type="checkbox" id="nb-'+k+'" data-nb="'+k+'"'+(NCFG[k]?' checked':'')+'><span class="t"><b>'+l+'</b><div class="sub">'+d+'</div></span></label>'}
   var h='<div class="panel"><h3>Permissions</h3>'+PERMS.map(function(x){return '<div class="item perm"><div class="t"><b>'+x[1]+'</b><div class="sub">'+x[2]+'</div></div>'+(p[x[0]]?'<span class="pill ok">On</span>':'<button class="btn sm primary" data-perm="'+x[0]+'">Enable</button>')+'</div>'}).join('')+'</div>';
+  h+=usagePanel(U);
+  h+='<div class="panel"><h3>Modes</h3><p class="note">Save your current blocks as a mode, for example Study or Sleep, then switch between them with one tap. A mode keeps apps, YouTube settings, websites and the strict protections. Schedules are not changed.</p><div class="row"><input type="text" id="pf-in" class="grow" maxlength="24" placeholder="Mode name, e.g. Study"><button class="btn primary sm" id="pf-save">Save current as mode</button></div><div class="list">'+((NCFG.profiles||[]).length?(NCFG.profiles||[]).map(function(m,i){return '<div class="item"><div class="t"><b>'+esc(m.n)+'</b></div><button class="btn sm primary" data-pf-apply="'+i+'">Apply</button><button class="btn sm ghost" data-pf-del="'+i+'">Remove</button></div>'}).join(''):'<p class="empty">No modes saved yet.</p>')+'</div></div>';
   h+='<div class="panel"><h3>Study schedule</h3><p class="note">Pick a time window, for example 8 pm to 10 pm. Inside it Zenith turns on every block on this page by itself, with no timer to start. Strict stops you changing or removing blocks until the window ends.</p><div class="row"><label class="f" for="sc-s">Starts<input type="time" id="sc-s" value="'+scS+'"></label><label class="f" for="sc-e">Ends<input type="time" id="sc-e" value="'+scE+'"></label></div><div class="rep">'+DAYS.map(function(n,i){return '<button type="button" data-scd="'+i+'" aria-pressed="'+(scDays.indexOf(i)>=0)+'" aria-label="'+n+'">'+DL[i]+'</button>'}).join('')+'</div><label class="switch" for="sc-x"><input type="checkbox" id="sc-x"'+(scX?' checked':'')+'> Strict: cannot be turned off during the window</label><div><button class="btn primary sm" id="sc-add">Add schedule</button></div><div class="list">'+((NCFG.schedules||[]).length?(NCFG.schedules||[]).map(function(s,i){return '<div class="item"><div class="t"><b class="mono">'+esc(s.s)+' – '+esc(s.e)+'</b><div class="sub">'+(s.d||[]).map(function(d){return DAYS[d]}).join(' ')+(s.x?' · Strict':'')+'</div></div><button class="btn sm ghost" data-sc-del="'+i+'">Remove</button></div>'}).join(''):'<p class="empty">No schedules yet.</p>')+'</div></div>';
   var inst={};(NAPPS||[]).forEach(function(a){inst[a.pkg]=1});
   var chips=QUICK.filter(function(q){return inst[q[1]]}).map(function(q){var on=!!((NCFG.apps[q[1]]||{}).block);return '<button class="chip" data-quick="'+q[1]+'" aria-pressed="'+on+'">'+q[0]+'</button>'}).join('');
-  h+='<div class="panel"><h3>Block a whole app</h3><p class="note">Turn an app on and it cannot be opened at all while a focus round or study window is running. Any other app can be picked in the list at the bottom.</p><div class="chips">'+(chips||'<span class="note">None of the common social apps found.</span>')+'</div></div>';
+  h+='<div class="panel"><h3>Block a whole app</h3><p class="note">Turn an app on and it cannot be opened at all while a focus round or study window is running. Any other app can be picked in the list at the bottom.</p><div class="chips">'+(chips||'<span class="note">None of the common social apps found.</span>')+'</div>'+sw('pause','Pause before opening blocked apps','Shows a 10 second breathing screen with an Open anyway button instead of a hard block. Does not apply in strict mode.')+'</div>';
   h+='<div class="panel"><h3>YouTube and Reels</h3>'+sw('ytEdu','YouTube: study videos only','Shorts are always closed. With a study list below, only videos that match it open. With no list, a video opens only if its title looks educational.')+'<label class="f" for="nb-bad">Words that are always blocked when there is no study list (comma separated)<textarea id="nb-bad" rows="2" placeholder="stream, highlights">'+esc((NCFG.badWords||[]).join(', '))+'</textarea></label><label class="f" for="nb-edu">Extra words that count as educational when there is no study list<textarea id="nb-edu" rows="2" placeholder="organic chemistry, pharmacology">'+esc((NCFG.eduWords||[]).join(', '))+'</textarea></label>'+sw('yt','Block YouTube Shorts only','Closes only the Shorts feed and leaves normal videos alone.')+sw('ig','Block Instagram Reels only','Sends you back out of Reels but lets the rest of Instagram open.')+'</div>';
   h+='<div class="panel"><h3>My study videos</h3><p class="note">Paste a YouTube link, or type a video or channel name. With "study videos only" on, only videos matching this list can open during focus. Tap Watch to open one in YouTube.</p><div class="row"><input type="text" id="st-in" class="grow" placeholder="YouTube link, channel or video name"><button class="btn primary sm" id="st-add">Add</button></div><div class="list">'+((NCFG.study||[]).length?(NCFG.study||[]).map(function(s,i){return '<div class="item"><div class="t"><b>'+esc(s.t)+'</b><div class="sub">'+(s.u?'Video link':'Name')+'</div></div>'+(s.u?'<a class="btn sm primary" href="'+esc(s.u)+'">Watch</a>':'')+'<button class="btn sm ghost" data-st-del="'+i+'">Remove</button></div>'}).join(''):'<p class="empty">Nothing added yet.</p>')+'</div></div>';
   h+='<div class="panel"><h3>During focus</h3>'+sw('notif','Block notifications','Silences other apps while you focus.')+sw('adult','Block adult sites','Closes known adult sites in common browsers.')+'<label class="f" for="nb-sites">Block these websites (one per line)<textarea id="nb-sites" rows="3" placeholder="reddit.com">'+esc((NCFG.sites||[]).join('\n'))+'</textarea></label></div>';
   h+='<div class="panel"><h3>Strict mode protections</h3>'+sw('uninstall','Uninstall protection','Zenith cannot be uninstalled or switched off in Settings while strict mode runs.')+sw('split','Block split screen','Blocked apps cannot sit in split screen.')+sw('floating','Block floating windows','Blocked apps cannot open in a floating window.')+'</div>';
+  h+='<div class="panel"><h3>Backup</h3><p class="note">Copy your streak, stats and settings and keep them somewhere safe, such as a note to yourself. Paste them back here to restore after reinstalling.</p><textarea id="bk-text" rows="3" placeholder="Backup text appears here, or paste a backup to restore"></textarea><div class="row"><button class="btn sm" id="bk-make">Create backup</button><button class="btn sm" id="bk-copy">Copy</button><button class="btn sm primary" id="bk-restore">Restore</button></div></div>';
   h+='<div class="panel"><div class="row between"><h3>Apps</h3><input type="text" id="appq" placeholder="Search apps" value="'+esc(appQ)+'" style="width:160px"></div><p class="note">Block applies during every focus round. A daily limit blocks the app for the rest of the day once you reach it.</p><div class="list" id="applist"></div></div>';
   el.innerHTML=h;renderAppList(usage)}
 function renderAppList(usage){usage=usage||{};var q=appQ.toLowerCase(),L=$('#applist');if(!L||!NAPPS)return;
@@ -102,9 +114,23 @@ function renderAppList(usage){usage=usage||{};var q=appQ.toLowerCase(),L=$('#app
      '<label class="switch" for="ab-'+esc(a.pkg)+'"><input type="checkbox" id="ab-'+esc(a.pkg)+'" data-ab="'+esc(a.pkg)+'"'+(c.block?' checked':'')+'> Block</label>'+
      '<select data-al="'+esc(a.pkg)+'" aria-label="Daily limit for '+esc(a.name)+'">'+[[0,'No limit'],[15,'15 min'],[30,'30 min'],[60,'1 h'],[120,'2 h'],[180,'3 h']].map(function(o){return '<option value="'+o[0]+'"'+((c.limit||0)===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></div>'}).join('')||'<p class="empty">No apps found.</p>';
   var imgs=$$('img[data-ic]',L),i=0;(function next(){var n=0;while(i<imgs.length&&n<8){try{imgs[i].src=NATIVE.getIcon(imgs[i].dataset.ic)}catch(e){}i++;n++}if(i<imgs.length)setTimeout(next,30)})()}
+function bkCopy(){var t=$('#bk-text');if(!t||!t.value){toast('Create a backup first.');return}
+  try{t.select();var ok=document.execCommand('copy');if(!ok&&navigator.clipboard)navigator.clipboard.writeText(t.value);toast('Copied.')}catch(e){toast('Select the text and copy it by hand.')}}
+function bkRestore(){var t=$('#bk-text');if(!t)return;
+  try{var o=JSON.parse(t.value);if(!o||!o.s)throw 0;S=norm(o.s);S.updated=Date.now();try{localStorage.setItem('tidewell.v1',JSON.stringify(S))}catch(e){}
+    if(o.n&&typeof o.n==='object'){NCFG=o.n;ncfgSave()}setTotal();renderAll();renderBlocks();pushStats();toast('Backup restored.')}
+  catch(e){toast('That does not look like a Zenith backup.')}}
 $('#v-blocks').addEventListener('click',function(e){var b=e.target.closest('button');if(!b||!NATIVE)return;
   if(b.dataset.perm){try{NATIVE.openSettings(b.dataset.perm)}catch(x){}}
   else if(b.id==='st-add'&&NCFG){studyAdd()}
+  else if(b.id==='bk-make'&&NCFG){var bt=$('#bk-text');if(bt)bt.value=JSON.stringify({v:1,s:S,n:NCFG})}
+  else if(b.id==='bk-copy'){bkCopy()}
+  else if(b.id==='bk-restore'){bkRestore()}
+  else if(b.id==='pf-save'&&NCFG){var pn=($('#pf-in').value||'').trim().slice(0,24);if(!pn){toast('Give the mode a name.');return}
+    var snap={};PROF_KEYS.forEach(function(k){snap[k]=JSON.parse(JSON.stringify(NCFG[k]===undefined?null:NCFG[k]))});
+    NCFG.profiles=NCFG.profiles||[];NCFG.profiles.push({n:pn,c:snap});ncfgSave();renderBlocks();toast('Mode saved.')}
+  else if(b.dataset.pfApply!==undefined&&NCFG){var m=NCFG.profiles[+b.dataset.pfApply];if(m&&m.c){PROF_KEYS.forEach(function(k){if(m.c[k]!==null&&m.c[k]!==undefined)NCFG[k]=JSON.parse(JSON.stringify(m.c[k]))});NCFG.studyWords=studyFlat();ncfgSave();renderBlocks();toast('Mode "'+m.n+'" applied.')}}
+  else if(b.dataset.pfDel!==undefined&&NCFG){NCFG.profiles.splice(+b.dataset.pfDel,1);ncfgSave();renderBlocks()}
   else if(b.dataset.stDel!==undefined&&NCFG){NCFG.study.splice(+b.dataset.stDel,1);NCFG.studyWords=studyFlat();ncfgSave();renderBlocks()}
   else if(b.dataset.scd!==undefined){var di=+b.dataset.scd,xi=scDays.indexOf(di);if(xi<0)scDays.push(di);else scDays.splice(xi,1);renderBlocks()}
   else if(b.id==='sc-add'&&NCFG){if(!scS||!scE||scS===scE){toast('Pick a start and end time that are different.');return}if(!scDays.length){toast('Pick at least one day.');return}
@@ -121,7 +147,7 @@ $('#v-blocks').addEventListener('change',function(e){var t=e.target;if(!NCFG)ret
   else if(t.id==='nb-bad'){NCFG.badWords=wl(t.value);ncfgSave()}
   else if(t.dataset.ab||t.dataset.al){var k=t.dataset.ab||t.dataset.al,c=NCFG.apps[k]||(NCFG.apps[k]={});if(t.dataset.ab)c.block=t.checked;else c.limit=+t.value;if(!c.block&&!c.limit)delete NCFG.apps[k];ncfgSave()}});
 $('#v-blocks').addEventListener('input',function(e){if(e.target.id==='appq'){appQ=e.target.value;renderAppList()}});
-document.addEventListener('visibilitychange',function(){if(!document.hidden&&view==='blocks')renderBlocks()});
+document.addEventListener('visibilitychange',function(){if(!document.hidden){pushStats();if(view==='blocks')renderBlocks()}});
 
 function renderAll(){renderFocus();if(view==='plan')renderPlan();if(view==='stats')renderStats();if(view==='limits')renderLimits();if(view==='rooms')renderRooms()}
 $('#logo').innerHTML=zee('happy');
@@ -130,6 +156,7 @@ setTotal();
 go((location.hash||'#focus').slice(1));
 renderFocus();
 initCaps();
+pushStats();
 })();
 if("serviceWorker" in navigator&&location.protocol.indexOf("http")===0&&!window.ZenithNative){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})})}
 </script>
