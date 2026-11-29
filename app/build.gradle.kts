@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,7 +10,7 @@ plugins {
 val zenithKeystore = layout.buildDirectory.get().asFile.resolve("zenith.jks")
 zenithKeystore.parentFile.mkdirs()
 zenithKeystore.writeBytes(
-    java.util.Base64.getDecoder().decode(file("signing/zenith.jks.b64").readText().trim())
+    Base64.getDecoder().decode(file("signing/zenith.jks.b64").readText().trim())
 )
 
 android {
