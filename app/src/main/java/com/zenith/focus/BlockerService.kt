@@ -49,8 +49,8 @@ class BlockerService : AccessibilityService() {
         val active = Prefs.isActive(this)
         val strict = Prefs.isStrictActive(this)
 
-        // 1. Uninstall protection: keep Settings and installer screens that mention Zenith closed.
-        if (strict && cfg.uninstall && pkg in Targets.SETTINGS_PKGS) {
+        // 1. Strict protection: Settings, permission and installer screens that mention Zenith stay closed.
+        if (strict && pkg in Targets.SETTINGS_PKGS) {
             if (screenMentionsUs()) {
                 goHome(pkg, "Zenith is protected while strict mode is running")
                 return

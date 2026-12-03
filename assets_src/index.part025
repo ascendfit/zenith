@@ -1,0 +1,5 @@
+/* strict lock: a strict timed round cannot be given up on Android */
+if(typeof giveUp==='function'){var _giveUp=giveUp;giveUp=function(){if(window.ZenithNative&&T.running&&cfg().strict&&cfg().mode!=='stopwatch'){toast('Strict mode stays on until the timer ends.');return}return _giveUp.apply(this,arguments)}}
+syncBlock=function(){if(!NATIVE)return;try{
+  if(T.running&&T.phase==='focus')NATIVE.startBlocking(cfg().mode==='stopwatch'?0:Math.round(Date.now()+(T.total-elapsed())*1000),!!cfg().strict&&cfg().mode!=='stopwatch');
+  else{NATIVE.stopBlocking(!!T.force);T.force=false}}catch(e){}};
