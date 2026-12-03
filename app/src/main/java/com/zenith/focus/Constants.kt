@@ -34,13 +34,16 @@ object Targets {
         "pornhub", "xvideos", "xnxx", "xhamster", "redtube", "youporn", "onlyfans", "porn", "hentai",
     )
 
-    /** Settings and installer screens that could be used to remove or switch off Zenith. */
+    /** Settings, permission and installer screens that could be used to remove or switch off Zenith. */
     val SETTINGS_PKGS = setOf(
         "com.android.settings",
         "com.google.android.packageinstaller",
         "com.android.packageinstaller",
         "com.samsung.android.packageinstaller",
+        "com.miui.packageinstaller",
         "com.miui.securitycenter",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
     )
 
     /** Never blocked, whatever the user selects. */

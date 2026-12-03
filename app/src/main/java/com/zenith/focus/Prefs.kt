@@ -63,9 +63,13 @@ object Prefs {
         sp(c).edit().putBoolean("blocking", true).putLong("until", untilMs).putBoolean("strict", strict).apply()
     }
 
-    /** Returns false when a strict focus round refuses to stop early. */
-    fun stopBlocking(c: Context, force: Boolean): Boolean {
-        if (!force && sessionStrict(c)) return false
+    /**
+     * Returns false when a strict focus round refuses to stop.
+     * A strict round cannot be ended early by anything, including the "force" flag.
+     * It ends only when its time runs out.
+     */
+    fun stopBlocking(c: Context, @Suppress("UNUSED_PARAMETER") force: Boolean): Boolean {
+        if (sessionStrict(c)) return false
         sp(c).edit().putBoolean("blocking", false).putLong("until", 0L).putBoolean("strict", false).apply()
         return true
     }
