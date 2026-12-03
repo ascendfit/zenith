@@ -3,3 +3,232 @@ if(typeof giveUp==='function'){var _giveUp=giveUp;giveUp=function(){if(window.Ze
 syncBlock=function(){if(!NATIVE)return;try{
   if(T.running&&T.phase==='focus')NATIVE.startBlocking(cfg().mode==='stopwatch'?0:Math.round(Date.now()+(T.total-elapsed())*1000),!!cfg().strict&&cfg().mode!=='stopwatch');
   else{NATIVE.stopBlocking(!!T.force);T.force=false}}catch(e){}};
+/* on Android the native blocker keeps strict mode alive, so leaving the app must not end the round in the UI */
+window.addEventListener('visibilitychange',function(e){if(window.ZenithNative&&T.strictLive&&T.running&&cfg().mode!=='stopwatch'){T.away=0;e.stopImmediatePropagation()}},true);
+
+/* ===== study profile: interview, syllabus, exam countdown, timetable ===== */
+var ZPK='zenith.profile.v1',ZPN=window.ZenithNative||null,zp,zpW=null,zpOv=null;
+try{zp=JSON.parse(localStorage.getItem(ZPK))}catch(e){zp=null}
+if(!zp||typeof zp!=='object')zp={};
+zp=Object.assign({done:false,skipped:false,subjects:[],tt:null,doneCh:{},files:[],today:null,distract:[],hours:3,syllabusText:'',examLines:''},zp);
+function zpSave(){try{localStorage.setItem(ZPK,JSON.stringify(zp))}catch(e){toast('Could not save on this device.')}}
+function zpV(x){return typeof x==='function'?x():x}
+function zpList(s){return String(s||'').split(/[,\n;]/).map(function(x){return x.trim().toLowerCase()}).filter(Boolean)}
+function zpMin(s){var p=String(s).split(':');return (+p[0]||0)*60+(+p[1]||0)}
+function zpFmt(m){m=((m%1440)+1440)%1440;return pad(Math.floor(m/60))+':'+pad(m%60)}
+
+/* --- syllabus and dates --- */
+function zpTitle(s){s=s.trim();return s===s.toUpperCase()?s.toLowerCase().replace(/(^|\s)\S/g,function(c){return c.toUpperCase()}):s}
+function zpAddCh(sub,txt){String(txt).split(/[,;]/).forEach(function(c){c=c.trim();if(c&&sub.ch.indexOf(c)<0&&sub.ch.length<200)sub.ch.push(c)})}
+function zpParse(txt){var subs=[],cur=null;
+  String(txt||'').split(/\r?\n/).forEach(function(raw){
+    var l=raw.replace(/^[\s\-\*•●]+/,'').trim();if(!l)return;
+    if(/^(unit|chapter|ch|module|topic|lesson|part|section)\b/i.test(l)){if(!cur){cur={n:'General',ch:[]};subs.push(cur)}zpAddCh(cur,l.replace(/^(unit|chapter|ch|module|topic|lesson|part|section)\s*[\d.]*\s*[:\-]?\s*/i,'')||l);return}
+    var m=l.match(/^(?:subject|paper|course)\s*[:\-]?\s*(.+)$/i),head=null;
+    if(m)head=m[1];else if(/:$/.test(l)&&l.length<50)head=l.slice(0,-1);else if(l===l.toUpperCase()&&/[A-Z]/.test(l)&&l.length<40&&!/,/.test(l))head=l;
+    if(head){cur={n:zpTitle(head),ch:[]};subs.push(cur);return}
+    var kv=l.match(/^([^:]{2,30}):\s*(.+)$/);
+    if(kv){cur={n:zpTitle(kv[1]),ch:[]};subs.push(cur);zpAddCh(cur,kv[2]);return}
+    if(!cur){cur={n:'General',ch:[]};subs.push(cur)}
+    zpAddCh(cur,l.replace(/^\d+[\.\)]\s*/,''))});
+  return subs.filter(function(s){return s.ch.length})}
+function zpDate(s){s=String(s).trim();var m,t;
+  if((m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)))t=new Date(+m[1],m[2]-1,+m[3]);
+  else if((m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/))){var y=+m[3];if(y<100)y+=2000;t=new Date(y,m[2]-1,+m[1])}
+  else{t=new Date(s);if(isNaN(t))return null;if(!/\d{4}/.test(s)){t.setFullYear(new Date().getFullYear());if(t<addDays(new Date(),-1))t.setFullYear(t.getFullYear()+1)}}
+  if(isNaN(t))return null;t.setHours(0,0,0,0);return dkey(t)}
+function zpExamDates(txt){var out=[];String(txt||'').split(/\r?\n/).forEach(function(l){var m=l.match(/^(.+?)\s*[:–,\-]\s*(.+)$/);if(!m)return;var d=zpDate(m[2]);if(d)out.push({n:m[1].trim(),d:d})});return out}
+function zpExams(){var out=[],t=dkey();if(zp.examDate)out.push({n:zp.examName||'Exam',d:zp.examDate});zpExamDates(zp.examLines).forEach(function(e){out.push(e)});
+  return out.filter(function(e){return e.d>=t}).sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:0})}
+function zpDaysTo(k){return Math.round((pkey(k)-pkey(dkey()))/864e5)}
+function zpGreet(){var n=zp.name||'friend',d=zpExams()[0],L=[];
+  if(zp.cls)L.push('Hey '+n+'! '+zp.cls+(zp.stream?' · '+zp.stream:'')+'. Let us make today count.');
+  if(zp.dream)L.push('Remember your dream: '+zp.dream+'. Today’s session is a step towards it.');
+  if(zp.goal)L.push(n+', your goal is: '+zp.goal.toLowerCase()+'. One focused round at a time.');
+  if(d)L.push(zpDaysTo(d.d)+' days to '+d.n+'. Small steps every day beat last-minute panic.');
+  if(!L.length)L.push('Hi '+n+'! Tell me about yourself and I will build your study plan.');
+  return L[Math.floor(Date.now()/864e5)%L.length]}
+
+/* --- timetable --- */
+function zpGen(o){
+  var subs=zp.subjects.length?zp.subjects:[{n:'Study',ch:[]}],weak=zpList(zp.weak),
+  w=subs.map(function(s){return weak.indexOf(s.n.toLowerCase())>=0?2:1}),sum=w.reduce(function(a,b){return a+b},0),cur=subs.map(function(){return 0}),
+  days=(o.days||[]).map(Number).sort(),len=+o.len||45,brk=+o.brk||10,st=zpMin(o.start||'18:00'),per=Math.max(1,Math.round((+o.hours||3)*60/(len+brk))),
+  lightDay=o.light==='Saturday'?5:o.light==='Sunday'?6:-1,out={},last=-1;
+  days.forEach(function(d){var n=d===lightDay?Math.max(1,Math.ceil(per/2)):per,list=[],t=st;
+    for(var i=0;i<n;i++){
+      cur.forEach(function(c,j){cur[j]+=w[j]});
+      var order=cur.map(function(c,j){return j}).sort(function(a,b){return cur[b]-cur[a]}),pick=order[0];
+      if(pick===last&&subs.length>1)pick=order[1];
+      cur[pick]-=sum;last=pick;
+      list.push({s:zpFmt(t),e:zpFmt(t+len),sub:subs[pick].n,m:len});t+=len+brk}
+    out[d]=list});
+  return {opts:o,days:out,made:dkey()}}
+function zpToday(){var dk=dkey();if(zp.today&&zp.today.d===dk)return zp.today.slots;
+  var dow=(new Date().getDay()+6)%7,base=(zp.tt&&zp.tt.days[dow])||[],used={};
+  var slots=base.map(function(sl){var s=zp.subjects.filter(function(x){return x.n===sl.sub})[0],
+    undone=s?s.ch.filter(function(c){return !zp.doneCh[s.n+'|'+c]}):[],k=used[sl.sub]||0;used[sl.sub]=k+1;
+    return {s:sl.s,e:sl.e,sub:sl.sub,m:sl.m,ch:undone.length?undone[k%undone.length]:'Revision and practice',done:false}});
+  zp.today={d:dk,slots:slots};zpSave();return slots}
+
+/* --- files (photos of the syllabus) --- */
+function zpDB(cb){try{var r=indexedDB.open('zenith-files',1);r.onupgradeneeded=function(){r.result.createObjectStore('f',{keyPath:'id'})};r.onsuccess=function(){cb(r.result)};r.onerror=function(){cb(null)}}catch(e){cb(null)}}
+function zpPutFile(rec,done){zpDB(function(db){if(!db){done(false);return}var tx=db.transaction('f','readwrite');tx.objectStore('f').put(rec);tx.oncomplete=function(){done(true)};tx.onerror=function(){done(false)}})}
+function zpGetFile(id,cb){zpDB(function(db){if(!db){cb(null);return}var r=db.transaction('f','readonly').objectStore('f').get(id);r.onsuccess=function(){cb(r.result||null)};r.onerror=function(){cb(null)}})}
+function zpDelFile(id,done){zpDB(function(db){if(!db){done();return}var tx=db.transaction('f','readwrite');tx.objectStore('f').delete(id);tx.oncomplete=done;tx.onerror=done})}
+function zpFiles(list,txtId){Array.prototype.forEach.call(list,function(f){
+  if(f.size>10*1024*1024){toast(f.name+' is too big (10 MB max).');return}
+  var nm=f.name.toLowerCase();
+  if(/\.pdf$/.test(nm)||f.type==='application/pdf'){toast('PDFs cannot be read inside Zenith. Copy the text from your PDF app and paste it here.');return}
+  if(f.type.indexOf('text')===0||/\.txt$/.test(nm)){var r=new FileReader();r.onload=function(){var t=$('#'+txtId,zpOv);if(t){t.value=(t.value?t.value+'\n':'')+String(r.result||'');toast('Text added. Check it, then save.')}};r.readAsText(f);return}
+  if(f.type.indexOf('image')===0){var id=uid();zpPutFile({id:id,name:f.name,blob:f},function(ok){if(ok){zp.files.push({id:id,name:f.name});zpSave();zpRerender()}else toast('Could not store that photo.')});return}
+  toast('That file type is not supported.')})}
+function zpView(id){zpGetFile(id,function(rec){if(!rec){toast('That file is missing.');return}
+  var u=URL.createObjectURL(rec.blob),b=document.createElement('div');b.className='pop';b.style.zIndex=90;
+  b.innerHTML='<div class="popcard" style="max-width:96vw;max-height:92vh;overflow:auto"><img src="'+u+'" alt="" style="max-width:100%;height:auto;border-radius:10px"><button class="btn primary">Close</button></div>';
+  b.querySelector('button').onclick=function(){URL.revokeObjectURL(u);b.remove()};document.body.appendChild(b)})}
+
+/* --- steps --- */
+var ZQ=[
+{k:'name',t:'text',q:'Hi, I am Zee! What should I call you?',ph:'Your name'},
+{k:'level',t:'choice',q:'Where do you study?',o:['School','College','University','Competitive exam prep','Self-study'],ph:'or type your own'},
+{k:'cls',t:'choice',q:function(){return zp.level==='School'?'Which class are you in?':(zp.level==='College'||zp.level==='University')?'Which year are you in?':'What are you preparing for?'},o:function(){return zp.level==='School'?['Class 6','Class 7','Class 8','Class 9','Class 10','Class 11','Class 12']:(zp.level==='College'||zp.level==='University')?['1st year','2nd year','3rd year','4th year','Final year']:[]},ph:'e.g. Class 10, 2nd year, JEE 2027'},
+{k:'stream',t:'choice',q:'What is your stream or course?',o:['Science (PCM)','Science (PCB)','Commerce','Arts','Engineering','Medical','Law'],ph:'or type your own'},
+{k:'school',t:'text',q:'What is your school or college called?',ph:'Optional',opt:1},
+{k:'goal',t:'choice',q:'What is your main goal right now?',o:['Score top marks','Pass comfortably','Crack an entrance exam','Learn a skill'],ph:'or type your own'},
+{k:'dream',t:'text',q:'What do you want to become in the future?',ph:'e.g. Doctor, engineer, designer',opt:1},
+{k:'exam',t:'exam',q:'What is your next big exam, and when is it?',opt:1},
+{k:'hours',t:'range',q:'How many hours can you study each day?'},
+{k:'best',t:'choice',q:'When do you focus best?',o:['Morning','Afternoon','Evening','Night'],noText:1},
+{k:'weak',t:'text',q:'Which subjects are the hardest for you? Separate them with commas.',ph:'e.g. Physics, Maths',opt:1},
+{k:'distract',t:'multi',q:'What distracts you the most?',o:['Instagram','YouTube','Snapchat','TikTok','Facebook','X','WhatsApp','Games'],opt:1},
+{k:'syllabus',t:'syllabus',q:'Add your syllabus. Paste it, or upload a text file or a photo.',opt:1},
+{k:'exams',t:'exams',q:'Do you have an exam scheme? Add the date of each paper, one per line.',opt:1}];
+var ZT=[
+{k:'days',t:'multi',q:'Which days do you want to study?',o:['0','1','2','3','4','5','6'],lab:function(v){return DAYS[+v]}},
+{k:'start',t:'time',q:function(){return 'What time should your study block start?'}},
+{k:'hours',t:'range',q:'How many hours of study per day?'},
+{k:'len',t:'choice',q:'How long should one study session be?',o:['30','45','60','90'],noText:1,u:' min'},
+{k:'brk',t:'choice',q:'How long should the break between sessions be?',o:['5','10','15'],noText:1,u:' min'},
+{k:'light',t:'choice',q:'Keep one day light for rest and revision?',o:['No','Saturday','Sunday'],noText:1}];
+
+function zpOpen(){if(zpOv)return;zpOv=document.createElement('div');zpOv.id='zp-ov';document.body.appendChild(zpOv);
+  zpOv.addEventListener('click',zpClick);zpOv.addEventListener('change',zpChange);
+  if(!zp.done)zpStartProfile();else zpDash()}
+function zpClose(){if(zpOv){zpOv.remove();zpOv=null}zpW=null;zpPill()}
+function zpStartProfile(){zpW={mode:'profile',steps:ZQ,i:0,obj:zp};zpRender()}
+function zpStartTT(){var best=zp.best,o=(zp.tt&&zp.tt.opts)||{};
+  zpW={mode:'tt',steps:ZT,i:0,obj:Object.assign({days:['0','1','2','3','4','5'],start:best==='Morning'?'06:00':best==='Afternoon'?'14:00':best==='Night'?'21:00':'18:00',hours:zp.hours||3,len:'45',brk:'10',light:'No'},o,{days:(o.days||['0','1','2','3','4','5']).map(String)})};zpRender()}
+function zpRender(){var st=zpW.steps[zpW.i],o=zpW.obj,n=zpW.steps.length,q=zpV(st.q),v=o[st.k],h='';
+  h+='<div class="zpbox"><div class="bar" style="height:6px"><i style="width:'+Math.round((zpW.i+1)/n*100)+'%"></i></div>';
+  h+='<div class="say"><div class="mv">'+zee(zpW.i%3===1?'cheer':'happy')+'</div><p><b>'+esc(q)+'</b></p></div>';
+  if(st.t==='text')h+='<input type="text" id="zp-in" maxlength="80" placeholder="'+esc(st.ph||'')+'" value="'+esc(v||'')+'">';
+  else if(st.t==='time')h+='<input type="time" id="zp-in" value="'+esc(v||'18:00')+'">';
+  else if(st.t==='choice'){var os=zpV(st.o)||[];h+='<div class="chips">'+os.map(function(x){return '<button class="chip" data-zpc="'+esc(x)+'" aria-pressed="'+(String(v)===x)+'">'+esc(x)+(st.u||'')+'</button>'}).join('')+'</div>';
+    if(!st.noText)h+='<input type="text" id="zp-in" maxlength="60" placeholder="'+esc(st.ph||'')+'" value="'+esc(v||'')+'">'}
+  else if(st.t==='multi'){var cur=(o[st.k]||[]).map(String);h+='<div class="chips">'+st.o.map(function(x){return '<button class="chip" data-zpm="'+esc(x)+'" aria-pressed="'+(cur.indexOf(x)>=0)+'">'+esc(st.lab?st.lab(x):x)+'</button>'}).join('')+'</div>'}
+  else if(st.t==='range')h+='<div class="row"><input type="range" id="zp-in" min="1" max="10" step="0.5" value="'+(+v||3)+'" style="width:200px"><b class="mono" id="zp-out">'+(+v||3)+' h</b></div>';
+  else if(st.t==='exam')h+='<input type="text" id="zp-in" maxlength="60" placeholder="e.g. Board exams, Semester 3, JEE" value="'+esc(o.examName||'')+'"><label class="f" for="zp-date">Exam date<input type="date" id="zp-date" value="'+esc(o.examDate||'')+'"></label>';
+  else if(st.t==='syllabus')h+=zpSylBlock('zp-in');
+  else if(st.t==='exams')h+='<textarea id="zp-in" rows="6" placeholder="Maths - 12 Mar 2027&#10;Physics - 15 Mar 2027">'+esc(o.examLines||'')+'</textarea><p class="note">Write the subject, a dash, then the date. I will count down to each one.</p>';
+  h+='<div class="row">'+(zpW.i>0?'<button class="btn ghost sm" data-zp="back">Back</button>':'<button class="btn ghost sm" data-zp="quit">'+(zp.done?'Cancel':'Skip for now')+'</button>')+(st.opt?'<button class="btn ghost sm" data-zp="skip">Skip</button>':'')+'<button class="btn primary sm" data-zp="next">'+(zpW.i===n-1?'Finish':'Next')+'</button></div></div>';
+  zpOv.innerHTML=h;zpOv.scrollTop=0;var inp=$('#zp-in',zpOv);if(inp&&(st.t==='range')){inp.oninput=function(){$('#zp-out',zpOv).textContent=inp.value+' h'}}}
+function zpCollect(){var st=zpW.steps[zpW.i],o=zpW.obj,a=$('#zp-in',zpOv),b=$('#zp-date',zpOv);
+  if(st.t==='exam'){o.examName=a?a.value.trim():'';o.examDate=b&&b.value?b.value:''}
+  else if(st.t==='range'){if(a)o[st.k]=+a.value}
+  else if(st.t==='syllabus'){if(a)o.syllabusText=a.value}
+  else if(st.t==='exams'){if(a)o.examLines=a.value}
+  else if(st.t==='multi'||(st.t==='choice'&&st.noText)){}
+  else if(a)o[st.k]=a.value.trim()}
+function zpApplySyllabus(){var subs=zpParse(zp.syllabusText||'');if((zp.syllabusText||'').trim()&&!subs.length){toast('I could not find chapters in that text.');return false}
+  if(subs.length){zp.subjects=subs;zp.today=null}zpSave();return subs.length}
+function zpStep(dir){zpCollect();var st=zpW.steps[zpW.i];
+  if(dir>0&&st.k==='name'&&!zp.name){toast('Tell me your name first.');return}
+  if(dir>0&&st.t==='syllabus'&&zpApplySyllabus()===false)return;
+  zpSave();
+  if(dir<0){zpW.i--;zpRender();return}
+  if(zpW.i<zpW.steps.length-1){zpW.i++;zpRender();return}
+  if(zpW.mode==='profile'){zp.done=true;zpSave();zpStartTT();toast('Now let us build your timetable.')}
+  else{zp.tt=zpGen(zpW.obj);zp.today=null;zpSave();zpDash();toast('Timetable ready.')}}
+function zpSylBlock(id){var f=(zp.files||[]).map(function(x){return '<div class="item"><div class="t"><b>'+esc(x.name)+'</b></div><button class="btn sm primary" data-zp="view" data-id="'+esc(x.id)+'">View</button><button class="btn sm ghost" data-zp="delfile" data-id="'+esc(x.id)+'">Remove</button></div>'}).join('');
+  return '<textarea id="'+id+'" rows="9" placeholder="Physics:&#10;Motion&#10;Force and laws&#10;&#10;Chemistry:&#10;Atoms, Bonds">'+esc(zp.syllabusText||'')+'</textarea><div class="row"><label class="btn sm" style="display:inline-block">Upload .txt or photo<input type="file" id="zp-file" data-t="'+id+'" accept="image/*,.txt,text/plain,.pdf" multiple hidden></label></div><p class="note">Put each subject on its own line ending with a colon, then its chapters below it. PDFs cannot be read inside Zenith: open the PDF in your PDF app, copy the text and paste it here. Photos are kept in the app so you can look at them.</p>'+(f?'<div class="list">'+f+'</div>':'')}
+
+/* --- dashboard --- */
+function zpDash(){zpW=null;var ex=zpExams(),h='<div class="zpbox">',top=zpOv?zpOv.scrollTop:0;
+  h+='<div class="row between"><h2>My study</h2><button class="btn sm ghost" data-zp="close">Close</button></div>';
+  h+='<div class="say"><div class="mv">'+zee('cheer')+'</div><p>'+esc(zpGreet())+'</p></div>';
+  if(ex.length){var e=ex[0],dd=zpDaysTo(e.d);h+='<div class="panel"><h3>Exam countdown</h3><div class="stat"><div class="n mono">'+dd+(dd===1?' day':' days')+'</div><div class="k">to '+esc(e.n)+'</div></div>'+ex.slice(1,6).map(function(x){return '<div class="item"><div class="t"><b>'+esc(x.n)+'</b><div class="sub">'+esc(pkey(x.d).toLocaleDateString(undefined,{day:'numeric',month:'short'}))+'</div></div><span class="pill">'+zpDaysTo(x.d)+' d</span></div>'}).join('')+'</div>'}
+  else h+='<div class="panel"><h3>Exam countdown</h3><p class="note">Add an exam date to see how many days are left.</p><div><button class="btn sm" data-zp="profile">Add exam date</button></div></div>';
+  var sl=zp.tt?zpToday():[];
+  h+='<div class="panel"><h3>Today</h3>'+(sl.length?'<div class="list">'+sl.map(function(s,i){return '<div class="item'+(s.done?' done':'')+'"><input type="checkbox" data-zpslot="'+i+'"'+(s.done?' checked':'')+' aria-label="Done"><div class="t"><b>'+esc(s.sub)+' · '+esc(s.ch)+'</b><div class="sub mono">'+esc(s.s)+' – '+esc(s.e)+'</div></div>'+(s.done?'':'<button class="btn sm primary" data-zp="start" data-i="'+i+'">Start</button>')+'</div>'}).join('')+'</div>':'<p class="note">'+(zp.tt?'Nothing scheduled today. Enjoy the rest.':'No timetable yet. Answer a few questions and I will make one.')+'</p>')+'</div>';
+  var wk='';if(zp.tt)for(var d=0;d<7;d++){var L=zp.tt.days[d];wk+='<div class="item"><div class="t"><b>'+DAYS[d]+'</b><div class="sub">'+(L&&L.length?esc(L[0].s)+' – '+esc(L[L.length-1].e)+' · '+L.length+' sessions':'Free day')+'</div></div></div>'}
+  h+='<div class="panel"><h3>Timetable</h3>'+(wk?'<div class="list">'+wk+'</div>':'')+'<div><button class="btn primary sm" data-zp="tt">'+(zp.tt?'Change my timetable':'Create my timetable')+'</button></div></div>';
+  h+='<div class="panel"><h3>Progress</h3>'+(zp.subjects.length?zp.subjects.map(function(s,si){var dn=s.ch.filter(function(c){return zp.doneCh[s.n+'|'+c]}).length;
+    return '<details><summary><b>'+esc(s.n)+'</b> <span class="note">'+dn+' / '+s.ch.length+'</span><div class="bar" style="margin-top:6px"><i style="width:'+Math.round(dn/s.ch.length*100)+'%"></i></div></summary><div class="list" style="margin-top:8px">'+s.ch.map(function(c,ci){return '<label class="item"><input type="checkbox" data-zpch="'+si+'|'+ci+'"'+(zp.doneCh[s.n+'|'+c]?' checked':'')+'><span class="t">'+esc(c)+'</span></label>'}).join('')+'</div></details>'}).join(''):'<p class="note">Add your syllabus below to track chapters.</p>')+'</div>';
+  if(ZPN){h+='<div class="panel"><h3>Study time on autopilot</h3><p class="note">Zenith turns on all your blocks at your study times, with no timer to start. The apps you said distract you are switched on to be blocked too.</p><label class="switch" for="zp-strict"><input type="checkbox" id="zp-strict"> Strict: cannot be turned off during study time</label><div class="row"><button class="btn primary sm" data-zp="apply">Turn on</button><button class="btn ghost sm" data-zp="unapply">Turn off</button></div></div>'}
+  h+='<div class="panel"><h3>Syllabus</h3>'+zpSylBlock('zp-syl')+'<div><button class="btn primary sm" data-zp="savesyl">Save syllabus</button></div></div>';
+  h+='<div class="panel"><h3>Exam scheme</h3><textarea id="zp-exams" rows="4" placeholder="Maths - 12 Mar 2027&#10;Physics - 15 Mar 2027">'+esc(zp.examLines||'')+'</textarea><div><button class="btn sm" data-zp="saveexams">Save dates</button></div></div>';
+  h+='<div class="row"><button class="btn sm ghost" data-zp="profile">Redo my interview</button></div></div>';
+  zpOv.innerHTML=h;zpOv.scrollTop=top}
+function zpRerender(){if(!zpOv)return;if(zpW){zpCollect();zpRender()}else{var t=$('#zp-syl',zpOv);if(t)zp.syllabusText=t.value;zpDash()}}
+
+/* --- start a session, autopilot --- */
+function zpStartSession(i){var s=zpToday()[i];if(!s)return;
+  if(!idle()){toast('Finish or stop the running round first.');return}
+  S.settings.mode='timer';S.settings.timerMin=Math.max(5,s.m||45);if(S.tags.indexOf('Study')>=0)S.settings.tag='Study';save();setTotal();renderFocus();
+  zpClose();go('focus');toast('Ready: '+s.sub+' · '+s.ch+'. Press start.')}
+var ZAPP={Instagram:'com.instagram.android',YouTube:'com.google.android.youtube',Snapchat:'com.snapchat.android',TikTok:'com.zhiliaoapp.musically',Facebook:'com.facebook.katana',X:'com.twitter.android'};
+function zpApply(strict){
+  if(!ZPN){toast('Automatic blocking works in the Android app.');return}
+  if(!zp.tt){toast('Create a timetable first.');return}
+  var o=zp.tt.opts,days=[],most=0;Object.keys(zp.tt.days).forEach(function(d){var n=zp.tt.days[d].length;if(n){days.push(+d);if(n>most)most=n}});
+  if(!days.length){toast('Your timetable has no study days.');return}
+  var st=zpMin(o.start),end=zpFmt(st+most*((+o.len||45)+(+o.brk||10))-(+o.brk||10)),c;
+  try{c=(JSON.parse(ZPN.getState()).cfg)||{}}catch(e){c={}}
+  c.schedules=(c.schedules||[]).filter(function(x){return !x.z});
+  c.schedules.push({d:days,s:zpFmt(st),e:end,x:!!strict,z:1});
+  c.apps=c.apps||{};(zp.distract||[]).forEach(function(n){var p=ZAPP[n];if(p){c.apps[p]=Object.assign({},c.apps[p],{block:true})}});
+  try{ZPN.setConfig(JSON.stringify(c));
+    var back=JSON.parse(ZPN.getState()).cfg||{};
+    if(!(back.schedules||[]).some(function(x){return x.z})){toast('Settings are locked right now because strict mode is running.');return}}catch(e){toast('Could not save the schedule.');return}
+  S.settings.goal=Math.max(10,Math.round((+o.hours||3)*60));save();
+  if(view==='blocks')renderBlocks();
+  toast('Study time is on: '+zpFmt(st)+' to '+end+(strict?' (strict).':'.'))}
+function zpUnapply(){if(!ZPN)return;var c;try{c=(JSON.parse(ZPN.getState()).cfg)||{}}catch(e){c={}}
+  c.schedules=(c.schedules||[]).filter(function(x){return !x.z});
+  try{ZPN.setConfig(JSON.stringify(c));var back=JSON.parse(ZPN.getState()).cfg||{};
+    if((back.schedules||[]).some(function(x){return x.z})){toast('Cannot turn it off while strict mode is running.');return}}catch(e){}
+  if(view==='blocks')renderBlocks();toast('Study time autopilot is off.')}
+
+/* --- events --- */
+function zpClick(e){var b=e.target.closest('button');if(!b)return;
+  if(b.dataset.zpc!==undefined){var st=zpW.steps[zpW.i];zpW.obj[st.k]=b.dataset.zpc;$$('[data-zpc]',zpOv).forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});var i=$('#zp-in',zpOv);if(i)i.value=b.dataset.zpc;return}
+  if(b.dataset.zpm!==undefined){var s2=zpW.steps[zpW.i],a=(zpW.obj[s2.k]||[]).map(String),x=a.indexOf(b.dataset.zpm);if(x<0)a.push(b.dataset.zpm);else a.splice(x,1);zpW.obj[s2.k]=a;b.setAttribute('aria-pressed',x<0?'true':'false');return}
+  var z=b.dataset.zp;
+  if(z==='next')zpStep(1);
+  else if(z==='skip'){zpCollect();if(zpW.i<zpW.steps.length-1){zpW.i++;zpRender()}else zpStep(1)}
+  else if(z==='back')zpStep(-1);
+  else if(z==='quit'){if(!zp.done){zp.skipped=true;zpSave()}if(zp.done&&zpW.mode==='tt')zpDash();else zpClose()}
+  else if(z==='close')zpClose();
+  else if(z==='profile')zpStartProfile();
+  else if(z==='tt')zpStartTT();
+  else if(z==='start')zpStartSession(+b.dataset.i);
+  else if(z==='apply'){var sx=$('#zp-strict',zpOv);zpApply(sx&&sx.checked)}
+  else if(z==='unapply')zpUnapply();
+  else if(z==='view')zpView(b.dataset.id);
+  else if(z==='delfile'){zpDelFile(b.dataset.id,function(){zp.files=zp.files.filter(function(f){return f.id!==b.dataset.id});zpSave();zpRerender()})}
+  else if(z==='savesyl'){var t=$('#zp-syl',zpOv);zp.syllabusText=t?t.value:'';var n=zpApplySyllabus();if(n)toast(n+' subjects saved.');else if(n===0)toast('Nothing to save yet.');zpDash()}
+  else if(z==='saveexams'){var t2=$('#zp-exams',zpOv);zp.examLines=t2?t2.value:'';zpSave();zpDash();toast('Dates saved.')}}
+function zpChange(e){var t=e.target;
+  if(t.id==='zp-file'){zpFiles(t.files,t.dataset.t);t.value='';return}
+  if(t.dataset.zpch!==undefined){var p=t.dataset.zpch.split('|'),s=zp.subjects[+p[0]],c=s&&s.ch[+p[1]];if(c){var k=s.n+'|'+c;if(t.checked)zp.doneCh[k]=true;else delete zp.doneCh[k];zpSave();zpDash()}return}
+  if(t.dataset.zpslot!==undefined){var sl=zpToday()[+t.dataset.zpslot];if(sl){sl.done=t.checked;var k2=sl.sub+'|'+sl.ch;if(t.checked)zp.doneCh[k2]=true;else delete zp.doneCh[k2];zpSave();zpDash()}}}
+
+/* --- entry points --- */
+function zpPill(){var p=$('#zp-pill');if(!p)return;var e=zpExams()[0];if(e){p.hidden=false;p.textContent=zpDaysTo(e.d)+'d · '+e.n.slice(0,16)}else p.hidden=true}
+function zpInit(){
+  var st=document.createElement('style');st.textContent='#zp-ov{position:fixed;inset:0;z-index:70;background:var(--bg);overflow:auto;padding:16px max(16px,env(safe-area-inset-left,0px)) 40px}.zpbox{max-width:560px;margin:0 auto;display:grid;gap:14px}.zpbox details summary{cursor:pointer;list-style:none}.zpbox input[type=text],.zpbox textarea{width:100%}.zpbox input[type=checkbox]{width:18px;height:18px;accent-color:var(--water);flex:none}';document.head.appendChild(st);
+  var h=$('.head'),w=document.createElement('div');w.className='row';w.innerHTML='<span class="pill ok" id="zp-pill" hidden></span><button class="btn sm" id="zp-open">My study</button>';h.appendChild(w);
+  $('#zp-open').onclick=zpOpen;$('#zp-pill').onclick=zpOpen;zpPill();
+  if(!zp.done&&!zp.skipped)setTimeout(zpOpen,400)}
+setTimeout(zpInit,0);
