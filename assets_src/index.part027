@@ -1,0 +1,30 @@
+
+/* ===== PDF upload: text is read with pdf.js, loaded on first use ===== */
+var ZPDF=null,ZPDFV='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+function zpLoadPdf(cb){if(ZPDF){cb(ZPDF);return}
+  var s=document.createElement('script');s.src=ZPDFV+'pdf.min.js';
+  s.onload=function(){var L=window.pdfjsLib;if(!L){cb(null);return}
+    fetch(ZPDFV+'pdf.worker.min.js').then(function(r){return r.blob()}).then(function(b){L.GlobalWorkerOptions.workerSrc=URL.createObjectURL(b);ZPDF=L;cb(L)}).catch(function(){cb(null)})};
+  s.onerror=function(){cb(null)};document.head.appendChild(s)}
+function zpPdfText(f,txtId){toast('Reading the PDF...');
+  zpLoadPdf(function(L){if(!L){toast('Could not load the PDF reader. Check your internet and try again.');return}
+    var rd=new FileReader();
+    rd.onload=function(){L.getDocument({data:new Uint8Array(rd.result)}).promise.then(async function(doc){
+      var out=[],n=Math.min(doc.numPages,80);
+      for(var p=1;p<=n;p++){var pg=await doc.getPage(p),tc=await pg.getTextContent(),lines=[],y=null,cur='';
+        tc.items.forEach(function(it){var yy=Math.round(it.transform[5]);if(y!==null&&Math.abs(yy-y)>3){lines.push(cur.trim());cur=''}y=yy;cur+=it.str+' '});
+        lines.push(cur.trim());out.push(lines.filter(Boolean).join('\n'))}
+      var txt=out.join('\n').trim();
+      if(txt.length<20){toast('This PDF is only pictures (scanned), so I cannot read its text. Upload photos of the pages, or type it in.');return}
+      var t=$('#'+txtId,zpOv);
+      if(t){t.value=(t.value?t.value+'\n':'')+txt;toast('PDF read ('+n+' pages). Check the text, then save.')}
+    }).catch(function(){toast('Could not read that PDF.')})};
+    rd.readAsArrayBuffer(f)})}
+var _zf=zpFiles;
+zpFiles=function(list,id){var rest=[];
+  Array.prototype.forEach.call(list,function(f){
+    if(/\.pdf$/i.test(f.name)||f.type==='application/pdf'){if(f.size>25*1024*1024){toast(f.name+' is too big (25 MB max).');return}zpPdfText(f,id)}
+    else rest.push(f)});
+  if(rest.length)_zf(rest,id)};
+var _zsb=zpSylBlock;
+zpSylBlock=function(id){return _zsb(id).replace('PDFs cannot be read inside Zenith: open the PDF in your PDF app, copy the text and paste it here.','PDFs work too: Zenith reads the text from the PDF (it needs internet the first time). Scanned PDFs that are only pictures cannot be read.')};
