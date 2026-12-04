@@ -1,0 +1,37 @@
+
+/* ===== Zenith Brain v2: tries several models and shows the real error ===== */
+function zpAIMsg(t){var el=zpOv&&$('#zp-aimsg',zpOv);if(el)el.textContent=t;toast(t.length>110?t.slice(0,107)+'...':t)}
+var _zd3=zpDash;
+zpDash=function(){_zd3();var k=zpOv&&$('#zp-key',zpOv);if(k&&!$('#zp-aimsg',zpOv))k.insertAdjacentHTML('afterend','<p class="note" id="zp-aimsg"></p>')};
+zpAI=function(key){
+  key=String(key||'').replace(/\s+/g,'');
+  if(!key){zpAIMsg('Paste your free Gemini key first.');return}
+  try{localStorage.setItem('zenith.gkey',key)}catch(e){}
+  var raw=(zp.syllabusText||'').trim();
+  if(!raw){zpAIMsg('Add your syllabus (text or PDF) and press Save syllabus first. Then try again.');return}
+  zpAIMsg('Zenith Brain is reading your syllabus. This can take up to 30 seconds...');
+  var base='https://generativelanguage.googleapis.com/v1beta/models/',models=['gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'];
+  var prof='Class/year: '+(zp.cls||'unknown')+'; stream/course: '+(zp.stream||'unknown')+'; school level: '+(zp.level||'unknown')+'; goal: '+(zp.goal||'unknown')+'; hardest subjects: '+(zp.weak||'none given')+'.';
+  var prompt='You are a school teacher helping a student plan studying. Student profile: '+prof+'\nBelow is raw text copied from their syllabus. It may contain junk such as textbook names, authors, publishers, exam instructions, marks, question papers and subjects of other classes or streams.\nReturn ONLY JSON of the form {"subjects":[{"name":"Physics","chapters":["Force","Motion"]}]}. Include only real subjects that this student studies, each with its real chapter or topic names (short, max 30 per subject, in syllabus order). Leave out everything else.\n\nRAW TEXT:\n'+raw.slice(0,30000);
+  var body=JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:0.2}});
+  function attempt(i){
+    return fetch(base+models[i]+':generateContent?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:body}).then(function(r){
+      return r.json().catch(function(){return {}}).then(function(j){
+        if(r.ok)return j;
+        var err=new Error((j.error&&j.error.message)||('HTTP '+r.status));err.status=r.status;throw err})})
+    .catch(function(e){if(!e.status)throw e;if((e.status===404||e.status===400&&/not found|not supported/i.test(e.message))&&i<models.length-1)return attempt(i+1);throw e})}
+  attempt(0).then(function(d){
+    var t=(d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts||[]).map(function(p){return p.text||''}).join('');
+    var a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<=a)throw new Error('The AI answered, but not in a form I can use. Try again.');
+    var o=JSON.parse(t.slice(a,b+1)),subs=[];
+    (o.subjects||[]).forEach(function(s){if(!s||!s.name)return;var ch=(s.chapters||[]).map(function(c){return String(c).trim()}).filter(function(c){return c&&c.length<100}).slice(0,60);if(ch.length)subs.push({n:String(s.name).trim().slice(0,34),ch:ch})});
+    if(!subs.length)throw new Error('The AI found no subjects in that text. Check the syllabus text and try again.');
+    zp.allSubs=subs;zp.selTmp=subs.map(function(s,i){return i});zp.pickPending=true;zpSave();
+    toast('Done. Check the subjects I kept.');if(zpOv){if(zpW)zpRender();else zpDash()}
+  }).catch(function(e){
+    var m=String(e&&e.message||e);
+    if(!e.status&&/fetch|network|load/i.test(m))m='Could not reach Google. Check your internet connection. ('+m+')';
+    else if(e.status===400&&/api key/i.test(m))m='Google says this key is not valid. Copy the whole key again from aistudio.google.com/apikey.';
+    else if(e.status===403)m='Google refused the key (403). Make a new key at aistudio.google.com/apikey. '+m;
+    else if(e.status===429)m='The free limit is used up for now. Wait a minute and try again.';
+    zpAIMsg(m)})};
