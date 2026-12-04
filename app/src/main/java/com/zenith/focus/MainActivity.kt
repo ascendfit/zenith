@@ -74,12 +74,28 @@ class MainActivity : Activity() {
         }
 
         web.addJavascriptInterface(NativeBridge(this), "ZenithNative")
+        web.addJavascriptInterface(ReminderBridge(this), "ZenithRem")
+        noteAutostart(intent)
         web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
 
         // Needed on Android 13+ so the round-complete notification can be shown.
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         }
+    }
+
+    /** Opened from a study-time notification: tell the page to start the timer. */
+    private fun noteAutostart(i: Intent?) {
+        if (i?.getBooleanExtra("autostart", false) == true) {
+            getSharedPreferences("zenith_rem", MODE_PRIVATE).edit().putBoolean("auto", true).apply()
+            i.removeExtra("autostart")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        noteAutostart(intent)
     }
 
     @Deprecated("Deprecated in Java")

@@ -1,0 +1,92 @@
+
+/* ===== whole-day timetable, reminders and auto-start ===== */
+ZT=[
+{k:'days',t:'multi',q:'Which days do you want to study? The plan starts from today.',o:['0','1','2','3','4','5','6'],lab:function(v){return DAYS[+v]}},
+{k:'wake',t:'time',q:'What time do you wake up?'},
+{k:'sleep',t:'time',q:'What time do you go to sleep?'},
+{k:'busy',t:'text',q:'What are your school or college hours from Monday to Friday? Leave it empty if you have none.',ph:'08:00-15:00',opt:1},
+{k:'mode',t:'choice',q:'How much of your free time should I fill with study?',o:['Full day','About 6 hours','About 3 hours'],noText:1},
+{k:'len',t:'choice',q:'How long should one study session be?',o:['30','45','60','90'],noText:1,u:' min'},
+{k:'brk',t:'choice',q:'How long should the break between sessions be?',o:['5','10','15'],noText:1,u:' min'},
+{k:'light',t:'choice',q:'Keep one day light for rest and revision?',o:['No','Saturday','Sunday'],noText:1}];
+zpStartTT=function(){var o=(zp.tt&&zp.tt.opts)||{},all=['0','1','2','3','4','5','6'];
+  zpW={mode:'tt',steps:ZT,i:0,obj:Object.assign({wake:'06:30',sleep:'23:00',busy:'',mode:'Full day',len:'45',brk:'10',light:'No'},o,{days:(o.days&&o.days.length?o.days:all).map(String)})};zpRender()};
+zpGen=function(o){
+  var subs=zp.subjects.length?zp.subjects:[{n:'Study',ch:[]}],weak=zpList(zp.weak),
+  w=subs.map(function(s){return weak.indexOf(s.n.toLowerCase())>=0?2:1}),sum=w.reduce(function(a,b){return a+b},0),cur=subs.map(function(){return 0}),
+  days=(o.days||[]).map(Number).sort(),len=+o.len||45,brk=+o.brk||10,
+  cap=o.mode==='About 3 hours'?180:o.mode==='About 6 hours'?360:600,
+  lightDay=o.light==='Saturday'?5:o.light==='Sunday'?6:-1,out={},last=-1,
+  pm=o.busy?String(o.busy).match(/(\d{1,2})[:.](\d{2})\s*(?:-|–|to)\s*(\d{1,2})[:.](\d{2})/):null,
+  bA=pm?(+pm[1])*60+(+pm[2]):-1,bB=pm?(+pm[3])*60+(+pm[4]):-1;
+  days.forEach(function(d){
+    var wake=zpMin(o.wake||'06:30')+30,sleep=zpMin(o.sleep||'23:00')-30;if(sleep<=wake)sleep+=1440;
+    var blocks=[[780,840],[1230,1290]];if(d<5&&bA>=0&&bB>bA)blocks.push([bA-30,bB+30]);
+    blocks.sort(function(a,b){return a[0]-b[0]});
+    var segs=[],p=wake;blocks.forEach(function(b){if(b[0]>p&&p<sleep)segs.push([p,Math.min(b[0],sleep)]);p=Math.max(p,b[1])});if(p<sleep)segs.push([p,sleep]);
+    var capD=d===lightDay?Math.round(cap/2):cap,used=0,list=[];
+    segs.forEach(function(sg){var t=sg[0];
+      while(used<capD){var L=Math.min(len,sg[1]-t,capD-used);if(L<25)break;
+        cur.forEach(function(c,j){cur[j]+=w[j]});
+        var order=cur.map(function(c,j){return j}).sort(function(a,b){return cur[b]-cur[a]}),pick=order[0];
+        if(pick===last&&subs.length>1)pick=order[1];
+        cur[pick]-=sum;last=pick;
+        list.push({s:zpFmt(t),e:zpFmt(t+L),sub:subs[pick].n,m:L});used+=L;t+=L+brk}});
+    out[d]=list});
+  return {opts:o,days:out,made:dkey()}};
+
+/* autopilot: one schedule per continuous study stretch, so meals and school hours stay free */
+zpApply=function(strict){
+  if(!ZPN){toast('Automatic blocking works in the Android app.');return}
+  if(!zp.tt){toast('Create a timetable first.');return}
+  var brk=(+zp.tt.opts.brk||10)+1,map={};
+  function put(d,a,b){var k=zpFmt(a)+'|'+zpFmt(b);(map[k]=map[k]||[]).push(d)}
+  Object.keys(zp.tt.days).forEach(function(d){var a=null,b=null;
+    zp.tt.days[d].forEach(function(s){var sa=zpMin(s.s),sb=zpMin(s.e);if(sb<sa)sb+=1440;
+      if(a===null){a=sa;b=sb}else if(sa-b<=brk){b=sb}else{put(+d,a,b);a=sa;b=sb}});
+    if(a!==null)put(+d,a,b)});
+  var keys=Object.keys(map);if(!keys.length){toast('Your timetable has no study days.');return}
+  var c;try{c=(JSON.parse(ZPN.getState()).cfg)||{}}catch(e){c={}}
+  c.schedules=(c.schedules||[]).filter(function(x){return !x.z});
+  keys.forEach(function(k){var p=k.split('|');c.schedules.push({d:map[k],s:p[0],e:p[1],x:!!strict,z:1})});
+  c.apps=c.apps||{};(zp.distract||[]).forEach(function(n){var p=ZAPP[n];if(p){c.apps[p]=Object.assign({},c.apps[p],{block:true})}});
+  try{ZPN.setConfig(JSON.stringify(c));
+    var back=JSON.parse(ZPN.getState()).cfg||{};
+    if(!(back.schedules||[]).some(function(x){return x.z})){toast('Settings are locked right now because strict mode is running.');return}}catch(e){toast('Could not save the schedule.');return}
+  var tot=0;Object.keys(zp.tt.days).forEach(function(d){var m=0;zp.tt.days[d].forEach(function(s){m+=s.m});if(m>tot)tot=m});
+  S.settings.goal=Math.max(10,tot);save();
+  if(view==='blocks')renderBlocks();
+  toast('Study time is on during your '+keys.length+' study stretches'+(strict?' (strict).':'.'))};
+
+/* notifications at every study time (native alarms) */
+var ZREM=window.ZenithRem||null;
+function zpRem(){if(!ZREM||!zp.tt)return;var out=[],now=Date.now();
+  for(var off=0;off<12;off++){(function(off){var dt=addDays(new Date(),off),dow=(dt.getDay()+6)%7,L=zp.tt.days[dow]||[];
+    L.forEach(function(s,i){var a=zpMin(s.s),t=new Date(dt.getFullYear(),dt.getMonth(),dt.getDate(),Math.floor(a/60),a%60).getTime();if(t<=now)return;
+      var td=off===0?zpToday()[i]:null,ch=td?td.ch:'';
+      out.push({t:t,title:'Time to study: '+s.sub,text:(ch?ch+' · ':'')+s.m+' min. Tap to start your timer.'})})})(off)}
+  out.sort(function(a,b){return a.t-b.t});
+  try{ZREM.set(JSON.stringify(out.slice(0,120)))}catch(e){}}
+
+/* the timer starts by itself when a study session is due */
+function zpAutoStart(force){
+  if(!zp.tt||(zp.auto===false&&!force))return;if(!idle())return;
+  var now=new Date(),m=now.getHours()*60+now.getMinutes(),sl=zpToday();
+  for(var i=0;i<sl.length;i++){var s=sl[i];if(s.done)continue;var a=zpMin(s.s),b=zpMin(s.e);
+    if(m>=a&&m<b-2){var key=dkey()+'|'+i;if(!force&&zp.started===key)continue;zp.started=key;zpSave();
+      S.settings.mode='timer';S.settings.timerMin=Math.max(5,b-m);if(S.tags.indexOf('Study')>=0)S.settings.tag='Study';save();setTotal();renderFocus();
+      if(zpOv)zpClose();go('focus');start();toast('Study time: '+s.sub+' · '+s.ch);return}}
+  if(force)toast('No study session is due right now.')}
+window.zpAutoStart=zpAutoStart;
+function zpPoll(){try{if(ZREM&&ZREM.take())zpAutoStart(true)}catch(e){}zpAutoStart(false)}
+setInterval(zpPoll,20000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)setTimeout(zpPoll,300)});
+setTimeout(function(){zpRem();zpPoll()},1500);
+
+var _zdash=zpDash;
+zpDash=function(){_zdash();var box=zpOv&&$('.zpbox',zpOv);if(!box)return;
+  var p=document.createElement('div');p.className='panel';
+  p.innerHTML='<h3>Reminders</h3><label class="switch" for="zp-auto"><input type="checkbox" id="zp-auto"'+(zp.auto!==false?' checked':'')+'> Start the timer by itself when study time begins</label><p class="note">You also get a notification at every study time. Tap it and your timer starts.</p>';
+  box.insertBefore(p,box.children[4]||null);zpRem()};
+var _zchg=zpChange;
+zpChange=function(e){if(e.target&&e.target.id==='zp-auto'){zp.auto=e.target.checked;zpSave();return}_zchg(e)};
