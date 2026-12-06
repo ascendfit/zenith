@@ -1,0 +1,19 @@
+
+/* ===== autopilot always on with the timetable, plus a clear "blocking now" status ===== */
+function zpStretch(d){var L=(zp.tt&&zp.tt.days[d])||[],brk=(+(zp.tt&&zp.tt.opts.brk)||10)+1,out=[],a=null,b=null;
+  L.forEach(function(s){var sa=zpMin(s.s),sb=zpMin(s.e);if(sb<sa)sb+=1440;if(a===null){a=sa;b=sb}else if(sa-b<=brk)b=sb;else{out.push([a,b]);a=sa;b=sb}});
+  if(a!==null)out.push([a,b]);return out}
+var _zap=zpApply;
+zpApply=function(s){zp.autopilot=true;zp.apStrict=!!s;zp.apSig=JSON.stringify(zp.tt&&zp.tt.days)+(s?'s':'');zpSave();_zap(s)};
+var _zun=zpUnapply;
+zpUnapply=function(){zp.autopilot=false;zpSave();_zun()};
+var _zd5=zpDash;
+zpDash=function(){
+  if(ZPN&&zp.tt&&zp.autopilot!==false&&!zp.pickPending){var sig=JSON.stringify(zp.tt.days)+(zp.apStrict?'s':'');if(zp.apSig!==sig)zpApply(!!zp.apStrict)}
+  _zd5();
+  var box=zpOv&&$('.zpbox',zpOv);if(!box||zp.pickPending||!ZPN||!zp.tt)return;
+  var now=new Date(),m=now.getHours()*60+now.getMinutes(),st=zpStretch((now.getDay()+6)%7),on=st.some(function(r){return m>=r[0]&&m<r[1]}),acc=true;
+  try{acc=!!(JSON.parse(ZPN.getState()).perms||{}).accessibility}catch(e){}
+  var p=document.createElement('div');p.className='panel';
+  p.innerHTML='<h3>Blocking right now</h3><p class="note"><b>'+(!acc?'CANNOT WORK':on?'ON':'OFF')+'</b>. '+(!acc?'Accessibility is switched off, so Zenith cannot block apps. Turn it on in the Blocks tab.':(st.length?'Today your blocked apps are closed during: '+st.map(function(r){return zpFmt(r[0])+' to '+zpFmt(r[1])}).join(', ')+'. ':'No study time today, so nothing is blocked. ')+(zp.autopilot===false?'Autopilot is off, so only a timer round blocks apps.':'This works even when Zenith is closed.'))+'</p>';
+  box.insertBefore(p,box.children[3]||null)};
